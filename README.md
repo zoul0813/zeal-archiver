@@ -1,6 +1,6 @@
 # Zeal Archiver (ZAR)
 
-Zeal Archiver is a shell utility that can extract and list the contents of ZAR files
+Zeal Archiver is a shell utility that creates, amends, lists, and extracts ZAR files.
 
 ZAR Files are similar to TAR (Tape Archive) files.
 
@@ -28,7 +28,29 @@ DATA
 The data, referenced by seek/size above
 
 
-## Installation
+## Native shell commands
+
+```text
+zar c B:/assets.zar H:/input
+zar a B:/assets.zar H:/MAP.BIN H:/TILES.BIN
+zar l B:/assets.zar
+zar x B:/assets.zar B:/output
+```
+
+Use `cv` or `av` to print each file as it is added. Create requires a new
+archive path and a flat input directory. It skips dotfiles and packs files in
+filename order. Amend takes individual files in the order given and appends
+them after the existing entries, preserving existing indexes.
+
+Both commands keep ASCII letters and digits in case-preserving 8.3 names. If a
+name is already in use, the new entry gets a numeric suffix on its basename.
+The finished archive can contain up to 255 entries and 65,535 bytes, including
+the header and entry table.
+
+Amend needs room for a full copy of the rebuilt archive in `ZARADD.TMP` beside
+the original. That filename must be free. If writing the original path fails
+after staging, `zar` leaves the complete amended archive at the reported
+temporary path for recovery.
 
 ## Building from source
 
@@ -37,7 +59,7 @@ Make sure that you have [ZDE](https://github.com/zoul0813/zeal-dev-environment) 
 Then open a terminal, go to the source directory and type the following commands:
 
 ```shell
-    $ zde make
+zde cmake build
 ```
 
 ## Using ZAR in a project
