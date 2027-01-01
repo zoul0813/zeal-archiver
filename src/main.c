@@ -7,6 +7,7 @@
 
 
 #include "zar.h"
+#include "archive.h"
 #include "stdutils.h"
 
 #define _VERSION "v0.0.0-beta"
@@ -17,11 +18,15 @@
 #define F_LIST    0x02
 #define F_VERBOSE 0x04
 #define F_FORCE   0x08
+#define F_CREATE  0x10
+#define F_AMEND   0x20
 
 typedef struct {
         uint8_t flags;
         char input[PATH_MAX];
         char output[PATH_MAX];
+        const char* files[ZAR_MAX_ENTRIES];
+        uint8_t file_count;
 } options_t;
 
 options_t options;
@@ -41,14 +46,16 @@ void print_usage(zos_err_t err)
         set_color(TEXT_COLOR_WHITE);
     }
 
-    printf("\nUsage: zar [xlvf] input_file.zar output/path\n");
-    printf("  -x    extract\n");
-    printf("  -l    list files\n");
-    printf("  -v    verbose\n");
-    printf("  -f    force, overwrite existing files\n");
-    printf("  -h    this help message\n");
-    printf("\n\nExample:\n");
-    printf("\n  zar xl input.zar B:/output/path/\n\n");
+    printf("\nUsage: zar c[v] output.zar input_dir\n");
+    printf("       zar a[v] archive.zar file [file ...]\n");
+    printf("       zar [xlvf] input.zar [output_dir]\n");
+    printf("  c    create archive from a flat directory\n");
+    printf("  a    add files to an existing archive\n");
+    printf("  x    extract\n");
+    printf("  l    list files\n");
+    printf("  v    verbose\n");
+    printf("  f    allow extraction into an existing directory\n");
+    printf("  h    help\n");
 
     if (err != ERR_SUCCESS) {
         exit(err);
@@ -59,56 +66,62 @@ void parse_arguments(int argc, char** argv)
 {
     // clear options
     options.flags = F_NONE;
+    options.file_count = 0;
     mem_set(&options.input, 0, PATH_MAX);
     mem_set(&options.output, 0, PATH_MAX);
 
-    uint8_t i, l, index = 0;
-    if (argc == 1) {
-        const char* args[3] = {NIL, NIL, NIL};
-        const char* token   = strtok(argv[0], " ");
-        uint8_t tokens      = 0;
-        while (token != NIL) {
-            args[tokens] = token;
-            token        = strtok(NIL, " ");
-            ++tokens;
-        }
-
-        if (tokens < 1) {
-            print_usage(ERR_INVALID_PARAMETER);
-        }
-
-        if (tokens >= 1) {
-            // process the first argument as flags
-            l = str_len(args[0]);
-            for (i = 0; i < l; i++) {
-                char c = argv[0][i];
-                switch (c) {
-                    case 'x': options.flags |= F_EXTRACT; break;
-                    case 'l': options.flags |= F_LIST; break;
-                    case 'v': options.flags |= F_VERBOSE; break;
-                    case 'f': options.flags |= F_FORCE; break;
-                    case 'h': print_usage(ERR_SUCCESS); exit(ERR_SUCCESS);
-                    default: print_usage(ERR_INVALID_PARAMETER);
-                }
-            }
-            index++;
-        }
-
-        if (tokens >= (1 + index)) {
-            l = str_len(args[0 + index]);
-            mem_cpy(options.input, args[0 + index], l);
-        }
-
-
-        if (tokens >= (2 + index)) {
-            l = str_len(args[1 + index]);
-            mem_cpy(options.output, args[1 + index], l);
-            if (options.output[l - 1] != '/') {
-                options.output[l] = '/';
-            }
-        }
-    } else {
+    if (argc != 1) {
         print_usage(ERR_INVALID_PARAMETER);
+    }
+    const char* flags = strtok(argv[0], " ");
+    if (flags == NIL) {
+        print_usage(ERR_INVALID_PARAMETER);
+    }
+    for (; *flags; flags++) {
+        switch (*flags) {
+            case 'c': options.flags |= F_CREATE; break;
+            case 'a': options.flags |= F_AMEND; break;
+            case 'x': options.flags |= F_EXTRACT; break;
+            case 'l': options.flags |= F_LIST; break;
+            case 'v': options.flags |= F_VERBOSE; break;
+            case 'f': options.flags |= F_FORCE; break;
+            case 'h': print_usage(ERR_SUCCESS); exit(ERR_SUCCESS);
+            default: print_usage(ERR_INVALID_PARAMETER);
+        }
+    }
+
+    const char* input = strtok(NIL, " ");
+    if (input != NIL) {
+        uint16_t len = str_len(input);
+        if (len >= PATH_MAX) {
+            print_usage(ERR_PATH_TOO_LONG);
+        }
+        mem_cpy(options.input, input, len);
+    }
+    const char* output = strtok(NIL, " ");
+    if (options.flags & F_AMEND) {
+        while (output != NIL) {
+            if (options.file_count == ZAR_MAX_ENTRIES) {
+                print_usage(ERR_NO_MORE_ENTRIES);
+            }
+            options.files[options.file_count++] = output;
+            output = strtok(NIL, " ");
+        }
+        return;
+    }
+    if (strtok(NIL, " ") != NIL) {
+        print_usage(ERR_INVALID_PARAMETER);
+    }
+    if (output != NIL) {
+        uint16_t len = str_len(output);
+        uint8_t add_slash = !(options.flags & F_CREATE) && output[len - 1] != '/';
+        if (len + add_slash >= PATH_MAX) {
+            print_usage(ERR_PATH_TOO_LONG);
+        }
+        mem_cpy(options.output, output, len);
+        if (add_slash) {
+            options.output[len] = '/';
+        }
     }
 }
 
@@ -237,6 +250,23 @@ int main(int argc, char** argv)
         set_color(TEXT_COLOR_GREEN);
         fprintf(DEV_STDOUT, "Zeal Archiver %s\n\n", _VERSION);
         set_color(TEXT_COLOR_WHITE);
+    }
+
+    if (options.flags & (F_CREATE | F_AMEND)) {
+        uint8_t amend = options.flags & F_AMEND;
+        if (!options.input[0] || (amend ? !options.file_count : !options.output[0]) ||
+            (options.flags & (F_EXTRACT | F_LIST | F_FORCE)) ||
+            (amend && (options.flags & F_CREATE))) {
+            print_usage(ERR_INVALID_PARAMETER);
+        }
+        uint8_t verbose = options.flags & F_VERBOSE;
+        err = amend ? amend_archive(options.input, options.files, options.file_count, verbose)
+                    : create_archive(options.input, options.output, verbose);
+        if (err != ERR_SUCCESS) {
+            printf("Failed to %s %s (error %d)\n",
+                   amend ? "amend" : "create", options.input, err);
+        }
+        return err;
     }
 
     if (options.flags & F_VERBOSE) {

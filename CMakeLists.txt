@@ -45,6 +45,7 @@ set_target_properties(zar PROPERTIES
 
 add_executable(zar_cli
     ${CMAKE_CURRENT_SOURCE_DIR}/src/main.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/archive.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/stdutils.c
 )
 
